@@ -1,78 +1,85 @@
-name: Build APK — CC Cheat OB54
+
+name: Android APK Build
 
 on:
   push:
-    branches: [ main ]
+    branches: [main, master]
   pull_request:
-    branches: [ main ]
+    branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  build-apk:
+    name: Build release APK
     runs-on: ubuntu-latest
+    timeout-minutes: 45
 
     steps:
-      # ── Checkout ─────────────────────────────────────────────
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
-      # ── JDK ──────────────────────────────────────────────────
-      - name: Set up JDK 17
+      - name: Detect Android project directory
+        id: project
+        shell: bash
+        run: |
+          if [[ -f settings.gradle || -f settings.gradle.kts ]]; then
+            PROJECT_DIR="."
+          elif [[ -f freefire_cheat/settings.gradle || -f freefire_cheat/settings.gradle.kts ]]; then
+            PROJECT_DIR="freefire_cheat"
+          else
+            echo "Android project not found."
+            exit 1
+          fi
+          echo "dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Java 17
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
-      # ── Android SDK + NDK ────────────────────────────────────
-      - name: Setup Android SDK
+      - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
-      - name: Install NDK and CMake
+      - name: Install Android SDK, NDK and CMake
         run: |
-          sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
-          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/26.3.11579264" >> $GITHUB_ENV
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager \
+            "platform-tools" \
+            "platforms;android-34" \
+            "build-tools;34.0.0" \
+            "ndk;26.3.11579264" \
+            "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/26.3.11579264" >> "$GITHUB_ENV"
 
-      # ── Gradle cache ─────────────────────────────────────────
-      - name: Cache Gradle
-        uses: actions/cache@v4
+      - name: Set up Gradle 8.4
+        uses: gradle/actions/setup-gradle@v4
         with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
-          restore-keys: gradle-
+          gradle-version: '8.4'
 
-      # ── Build release APK ────────────────────────────────────
-      - name: Build Release APK
+      - name: Build release APK
+        working-directory: ${{ steps.project.outputs.dir }}
+        run: gradle --no-daemon assembleRelease --stacktrace
+
+      - name: Check APK output
+        shell: bash
+        env:
+          PROJECT_DIR: ${{ steps.project.outputs.dir }}
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease --stacktrace
+          APK_DIR="$PROJECT_DIR/app/build/outputs/apk/release"
+          if ! compgen -G "$APK_DIR/*.apk" > /dev/null; then
+            echo "No APK generated."
+            exit 1
+          fi
+          ls -lh "$APK_DIR"/*.apk
 
-      # ── Upload APK artifact ──────────────────────────────────
-      - name: Upload APK
+      - name: Upload release APK
         uses: actions/upload-artifact@v4
         with:
-          name: cc-cheat-ob54-release
-          path: app/build/outputs/apk/release/*.apk
-          retention-days: 30
-
-      # ── Create GitHub Release on tag push ────────────────────
-      - name: Create Release
-        if: startsWith(github.ref, 'refs/tags/')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: app/build/outputs/apk/release/*.apk
-          name: CC Cheat ${{ github.ref_name }}
-          body: |
-            ## CC Cheat — Free Fire OB54
-
-            ### Offsets (Offsets.h)
-            Verify all `// VERIFY OB54` entries against your dump.cs before distributing.
-
-            ### Requirements
-            - Android 8.0+ (API 26)
-            - Root access
-            - Overlay permission (grant on first launch)
-            - arm64-v8a or armeabi-v7a device
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: android-release-apk
+          path: ${{ steps.project.outputs.dir }}/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 14
