@@ -1,0 +1,78 @@
+name: Build APK — CC Cheat OB54
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      # ── Checkout ─────────────────────────────────────────────
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # ── JDK ──────────────────────────────────────────────────
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      # ── Android SDK + NDK ────────────────────────────────────
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK and CMake
+        run: |
+          sdkmanager "ndk;26.3.11579264" "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/26.3.11579264" >> $GITHUB_ENV
+
+      # ── Gradle cache ─────────────────────────────────────────
+      - name: Cache Gradle
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') }}
+          restore-keys: gradle-
+
+      # ── Build release APK ────────────────────────────────────
+      - name: Build Release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --stacktrace
+
+      # ── Upload APK artifact ──────────────────────────────────
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: cc-cheat-ob54-release
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 30
+
+      # ── Create GitHub Release on tag push ────────────────────
+      - name: Create Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: app/build/outputs/apk/release/*.apk
+          name: CC Cheat ${{ github.ref_name }}
+          body: |
+            ## CC Cheat — Free Fire OB54
+
+            ### Offsets (Offsets.h)
+            Verify all `// VERIFY OB54` entries against your dump.cs before distributing.
+
+            ### Requirements
+            - Android 8.0+ (API 26)
+            - Root access
+            - Overlay permission (grant on first launch)
+            - arm64-v8a or armeabi-v7a device
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
